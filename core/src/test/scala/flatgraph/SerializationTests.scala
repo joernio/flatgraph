@@ -3,14 +3,16 @@ package flatgraph
 import flatgraph.misc.DebugDump.debugDump
 import flatgraph.storage.Deserialization.DeserializationException
 import flatgraph.storage.Serialization.Counts
-import flatgraph.storage.{Deserialization, Serialization}
+import flatgraph.storage.{Deserialization, Manifest, Serialization, WriterContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
-import java.nio.file.{Files, Path}
-import java.io.RandomAccessFile
+import java.nio.file.{Files, Path, StandardOpenOption}
+import java.io.{IOException, RandomAccessFile}
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.util.concurrent.{CompletableFuture, ExecutionException, Executors}
 import scala.util.Using
 
 class SerializationTests extends AnyWordSpec with Matchers {
@@ -86,6 +88,34 @@ class SerializationTests extends AnyWordSpec with Matchers {
     intercept[DeserializationException] {
       Deserialization.readGraph(storagePath, Option(graph.schema))
     }.getMessage should include("corrupt file: manifest offset")
+  }
+
+  "rethrows a failed write that completed while the string queue was cleared" in {
+    finishAfterFailedWrite(_.encodeAny(Array("alpha")))
+  }
+
+  "rethrows a failed write that completed while the compression queue was cleared" in {
+    finishAfterFailedWrite(_ => ())
+  }
+
+  /** checks that finish reports an already failed write through an ExecutionException before writing the header or manifest */
+  private def finishAfterFailedWrite(enqueue: WriterContext => Unit): Unit = {
+    val path     = Files.createTempFile(getClass.getSimpleName, ".fg")
+    val executor = Executors.newSingleThreadExecutor()
+    Using.resource(FileChannel.open(path, StandardOpenOption.WRITE)) { channel =>
+      val writer = new WriterContext(channel, executor)
+      try {
+        val failure = new IOException("injected write failure")
+        writer.writeQueue.addOne(CompletableFuture.failedFuture[Any](failure))
+        enqueue(writer)
+        val manifest = new Manifest.GraphItem(Array.empty, Array.empty, Array.empty)
+        intercept[ExecutionException](writer.finish(manifest)).getCause shouldBe failure
+        channel.size() shouldBe 0
+      } finally {
+        executor.shutdown()
+        writer.compressCtx.close()
+      }
+    }
   }
 
   /** manipulate file as detailed in https: //github.com/joernio/flatgraph/security/advisories/GHSA-jqmx-3x2p-69vh */
