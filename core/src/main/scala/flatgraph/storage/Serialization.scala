@@ -153,7 +153,7 @@ class WriterContext(val fileChannel: FileChannel, val executor: concurrent.Execu
     // OK, all jobs have been submitted. Let's clear the stringqueue.
     while (stringQueue.nonEmpty) {
       while (writeQueue.nonEmpty && writeQueue.head.isDone) {
-        writeQueue.removeHead()
+        writeQueue.removeHead().get()
       }
       while (compressQueue.nonEmpty && compressQueue.head.isDone) {
         val (item, bytes) = compressQueue.removeHead().get()
@@ -186,7 +186,7 @@ class WriterContext(val fileChannel: FileChannel, val executor: concurrent.Execu
     // OK, all jobs submitted. Let's clear the queues.
     while (compressQueue.nonEmpty) {
       while (writeQueue.nonEmpty && writeQueue.head.isDone) {
-        writeQueue.removeHead()
+        writeQueue.removeHead().get()
       }
       val (item, bytes) = compressQueue.removeHead().get()
       writeItem(item, bytes)
